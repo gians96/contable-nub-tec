@@ -71,12 +71,19 @@ export function validateVoucherInput(body: any): { valid: boolean; errors: strin
     }
   }
 
+  const otrosCargos = Number(body.otrosCargos || 0)
+  if (!Number.isFinite(otrosCargos)) {
+    errors.push('Otros cargos debe ser un número')
+  } else if (Number.isFinite(total) && total !== 0 && Math.abs(otrosCargos) >= Math.abs(total)) {
+    errors.push('Otros cargos no puede igualar ni superar el importe total')
+  }
+
   // En modo manual el usuario escribe base e IGV a mano. Sin este control, un
   // comprobante descuadrado desajusta en silencio el resumen mensual y el 0621.
   if (body.modoManual && body.baseImponible != null) {
-    const suma = Number(body.baseImponible) + Number(body.igv || 0)
+    const suma = Number(body.baseImponible) + Number(body.igv || 0) + otrosCargos
     if (Number.isFinite(total) && Number.isFinite(suma) && Math.abs(round2(suma) - round2(total)) > 0.01) {
-      errors.push('En modo manual, base imponible + IGV debe ser igual al importe total')
+      errors.push('En modo manual, base imponible + IGV + otros cargos debe ser igual al importe total')
     }
   }
 

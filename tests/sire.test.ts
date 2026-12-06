@@ -105,3 +105,23 @@ describe('parsearSire: compra a un restaurante', () => {
     expect(r.avisos.join('\n')).toContain('156/157')
   })
 })
+
+describe('parsearSire: compra con «Otros Trib/Cargos»', () => {
+  // Noviembre 2026: SIGDELO trae S/ 2.04 de otros cargos fuera de la base y del IGV.
+  const r = parsearSire(fixture('sire-compras-otros-cargos.txt'))
+
+  test('el total cuadra con el de SUNAT y la base y el IGV no cambian', () => {
+    expect(r.comprobantes).toHaveLength(4)
+    const sigdelo = r.comprobantes.find(c => c.rucDni === '20538225763')!
+    expect(sigdelo).toMatchObject({
+      serie: 'FT02', numero: '00017134',
+      baseImponible: 33.7, igv: 6.06, otrosCargos: 2.04, importeTotal: 41.8,
+      regimenIgv: 'GENERAL', igvPercent: 18,
+    })
+    expect(round2(sigdelo.baseImponible + sigdelo.igv + sigdelo.otrosCargos)).toBe(sigdelo.importeTotal)
+    expect(r.comprobantes.filter(c => c !== sigdelo).every(c => c.otrosCargos === 0)).toBe(true)
+    expect(suma(r.comprobantes.map(c => c.importeTotal))).toBe(102.68)
+    // Ya no queda ningún descuadre que avisar.
+    expect(r.avisos.filter(a => a.includes('total SUNAT'))).toHaveLength(0)
+  })
+})

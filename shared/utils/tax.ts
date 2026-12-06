@@ -137,6 +137,9 @@ export function resumirMes(
   for (const v of vouchers) {
     const base = Number(v.baseImponible)
     const igv = aplicaIgv ? Number(v.igv) : 0
+    // ICBPER, recargos y otros cargos de una compra no van al 0621 pero sí son
+    // gasto del negocio para renta.
+    const otros = Number(v.otrosCargos ?? 0)
     const total = Number(v.importeTotal)
     const grupo = grupoIgvDelVoucher(v)
     // La detracción no entra en ninguna casilla del 0621: se acumula aparte
@@ -182,16 +185,16 @@ export function resumirMes(
 
       switch (v.destinoTributario) {
         case 'COSTO_VENTAS':
-          costoVentas += base
+          costoVentas += base + otros
           break
         case 'GASTO_ADMIN':
-          gastoAdministracion += base
+          gastoAdministracion += base + otros
           break
         case 'GASTO_VENTA':
-          gastoVentas += base
+          gastoVentas += base + otros
           break
         case 'ACTIVO_FIJO':
-          activoFijo += base
+          activoFijo += base + otros
           break
         case 'NO_DEDUCIBLE':
           comprasNoDeducibles += total

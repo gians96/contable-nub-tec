@@ -18,6 +18,8 @@ export async function buildVoucherData(ctx: RequestCtx, body: any) {
   const year = Number(body.year) || fecha.getFullYear()
   const month = Number(body.month) || fecha.getMonth() + 1
   const total = Number(body.importeTotal)
+  // ICBPER, recargos y otros cargos: en el total, fuera de la base y del IGV.
+  const otrosCargos = round2(Number(body.otrosCargos) || 0)
 
   const taxContext = await loadTaxContext(ctx, year)
 
@@ -35,7 +37,7 @@ export async function buildVoucherData(ctx: RequestCtx, body: any) {
     baseImponible = round2(Number(body.baseImponible))
     igv = round2(Number(body.igv || 0))
   } else {
-    const calc = calcularBaseEIGV(total, afectoIgv, igvPercent)
+    const calc = calcularBaseEIGV(round2(total - otrosCargos), afectoIgv, igvPercent)
     baseImponible = calc.baseImponible
     igv = calc.igv
   }
@@ -70,6 +72,7 @@ export async function buildVoucherData(ctx: RequestCtx, body: any) {
     importeTotal: total,
     baseImponible,
     igv,
+    otrosCargos,
     modoManual: body.modoManual || false,
     medioPago: body.medioPago || 'TRANSFERENCIA',
     estadoPago: body.estadoPago || 'PAGADO',

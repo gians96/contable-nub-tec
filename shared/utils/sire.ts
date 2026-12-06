@@ -9,10 +9,10 @@
  *
  * Decisiones que conviene conocer:
  *
- * - **El importe total se reconstruye como base + IGV**, no se copia de
- *   «Total CP». SUNAT incluye ahí el ICBPER, que esta aplicación no modela;
- *   copiarlo descuadraría base + IGV = total, la invariante del resumen mensual
- *   y del 0621. La diferencia queda en la observación.
+ * - **El importe total se reconstruye como base + IGV + otros cargos** (ISC,
+ *   ICBPER, «Otros Trib/Cargos»), que es cómo lo arma SUNAT en «Total CP». Los
+ *   otros cargos van en su propio campo: sumarlos a la base falsearía las
+ *   casillas del 0621. Si aun así no cuadra con «Total CP», queda un aviso.
  * - **Los comprobantes dados de baja se omiten**: importe 0 y sin efecto.
  * - **Moneda extranjera**: el comprobante no guarda moneda, así que se pasa a
  *   soles con el tipo de cambio que informa SUNAT.
@@ -223,6 +223,8 @@ export interface ComprobanteSire {
   importeTotal: number
   baseImponible: number
   igv: number
+  /** ISC, ICBPER y otros tributos o cargos: en el total, fuera de base e IGV. */
+  otrosCargos: number
   destinoTributario: string
   subcategoria: string
   creditoFiscalIgv: boolean
@@ -292,14 +294,16 @@ function factorSoles(t: TablaSire, fila: unknown[]): { factor: number; moneda: s
 }
 
 function notaTotal(
-  etiqueta: string, totalSunat: number, total: number, notas: string[], bit: BitacoraSire
+  etiqueta: string, totalSunat: number, total: number, otros: number, notas: string[], bit: BitacoraSire
 ) {
-  // ICBPER y otros tributos van dentro del «Total CP» de SUNAT pero no se
-  // modelan aquí; se anota la diferencia para que el descuadre no sea mudo.
+  if (otros !== 0) {
+    notas.push(`Incluye S/ ${otros.toFixed(2)} de ISC, ICBPER u otros tributos y cargos, fuera de la base y del IGV`)
+  }
+  // Si aun así no cuadra con SUNAT hay una columna que no se está leyendo.
   const diferencia = round2(totalSunat - total)
   if (totalSunat !== 0 && Math.abs(diferencia) >= 0.01) {
-    notas.push(`Total SUNAT S/ ${totalSunat.toFixed(2)} (incluye S/ ${diferencia.toFixed(2)} de ICBPER u otros tributos no registrados)`)
-    bit.avisos.push(`${etiqueta}: total SUNAT S/ ${totalSunat.toFixed(2)} vs base+IGV S/ ${total.toFixed(2)} (dif. S/ ${diferencia.toFixed(2)})`)
+    notas.push(`Total SUNAT S/ ${totalSunat.toFixed(2)}; registrado S/ ${total.toFixed(2)}`)
+    bit.avisos.push(`${etiqueta}: total SUNAT S/ ${totalSunat.toFixed(2)} vs registrado S/ ${total.toFixed(2)} (dif. S/ ${diferencia.toFixed(2)}); revisar a mano`)
   }
 }
 
@@ -324,7 +328,8 @@ export function convertirVentaSire(
   const igv = round2(v('IGV / IPM') + v('Dscto IGV / IPM'))
   const noGravada = round2(v('Mto Exonerado') + v('Mto Inafecto') + v('Valor Facturado Exportación'))
   const base = round2(gravada + noGravada)
-  const total = round2(base + igv)
+  const otrosCargos = round2(v('ISC') + v('ICBPER') + v('Otros Tributos'))
+  const total = round2(base + igv + otrosCargos)
 
   if (total === 0) { bit.omitidos.push(`${etiqueta}: importe 0`); return null }
 
@@ -335,7 +340,7 @@ export function convertirVentaSire(
   const car = carDe(t, fila)
   notas.push(`Importado del registro de ventas SUNAT${car ? ` · CAR ${car}` : ''}`)
   if (conv.moneda !== 'PEN') notas.push(`Emitido en ${conv.moneda}, convertido a soles con T.C. ${k}`)
-  notaTotal(etiqueta, round2(v('Total CP')), total, notas, bit)
+  notaTotal(etiqueta, round2(v('Total CP')), total, otrosCargos, notas, bit)
 
   // Lo único que el registro dice sobre la detracción es el tipo de operación:
   // avisa de que la hay, no de cuánto. La tasa entra como sugerencia.
@@ -364,6 +369,7 @@ export function convertirVentaSire(
     importeTotal: total,
     baseImponible: base,
     igv,
+    otrosCargos,
     destinoTributario: 'VENTA',
     subcategoria: 'OTRO',
     creditoFiscalIgv: false,
@@ -407,7 +413,8 @@ export function convertirCompraSire(
 
   const base = round2(baseDg + baseDgng + baseDng + adqNg)
   const igv = round2(igvDg + igvDgng + igvDng)
-  const total = round2(base + igv)
+  const otrosCargos = round2(v('ISC') + v('ICBPER') + v('Otros Trib/Cargos'))
+  const total = round2(base + igv + otrosCargos)
 
   if (total === 0) { bit.omitidos.push(`${etiqueta}: importe 0`); return null }
 
@@ -421,7 +428,7 @@ export function convertirCompraSire(
   const car = carDe(t, fila)
   notas.push(`Importado del registro de compras SUNAT${car ? ` · CAR ${car}` : ''}`)
   if (conv.moneda !== 'PEN') notas.push(`Emitido en ${conv.moneda}, convertido a soles con T.C. ${k}`)
-  notaTotal(etiqueta, round2(v('Total CP')), total, notas, bit)
+  notaTotal(etiqueta, round2(v('Total CP')), total, otrosCargos, notas, bit)
 
   // En el registro de compras la columna «Detracción» trae la constancia o una
   // marca, nunca el porcentaje: se deja señalado y a completar a mano.
@@ -449,6 +456,7 @@ export function convertirCompraSire(
     importeTotal: total,
     baseImponible: base,
     igv,
+    otrosCargos,
     destinoTributario: clasificacion.destino,
     subcategoria: clasificacion.subcategoria,
     // Lo destinado solo a operaciones no gravadas no da crédito fiscal.

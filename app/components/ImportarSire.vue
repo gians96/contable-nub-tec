@@ -89,7 +89,12 @@
                 </td>
                 <td class="px-3 py-2 text-right tabular-nums">{{ formatMoney(f.baseImponible) }}</td>
                 <td class="px-3 py-2 text-right tabular-nums">{{ formatMoney(f.igv) }}</td>
-                <td class="px-3 py-2 text-right tabular-nums">{{ formatMoney(f.importeTotal) }}</td>
+                <td class="px-3 py-2 text-right tabular-nums">
+                  {{ formatMoney(f.importeTotal) }}
+                  <span v-if="f.otrosCargos" class="block text-content-muted" title="ICBPER, recargos u otros tributos y cargos: en el total, sin IGV">
+                    incl. {{ formatMoney(f.otrosCargos) }} otros cargos
+                  </span>
+                </td>
               </tr>
               <tr v-if="!vista.filas.length">
                 <td colspan="8" class="px-3 py-4 text-center text-content-muted">No hay comprobantes con importe en lo pegado.</td>
@@ -160,6 +165,7 @@ interface FilaVista {
   razonSocial: string | null
   baseImponible: number
   igv: number
+  otrosCargos: number
   importeTotal: number
   destinoTributario: string
   subcategoria: string
