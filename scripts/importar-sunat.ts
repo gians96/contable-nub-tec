@@ -33,11 +33,15 @@ import { PrismaMariaDb } from '@prisma/adapter-mariadb'
 import { mariaPoolConfigFromDatabaseUrl } from '../server/utils/mariaAdapterOptions'
 import { round2 } from '../shared/utils/tax'
 import {
-  calcularDetraccion,
-  detraccionPorTipoOperacion,
-  tasaDetraccionSugerida,
-  nombreCodigoDetraccion,
-} from '../shared/utils/detracciones'
+  tablaSire,
+  normSire,
+  convertirVentaSire,
+  convertirCompraSire,
+  SIRE_CLASIFICACION_POR_DEFECTO,
+  type TablaSire,
+  type ComprobanteSire,
+  type BitacoraSire,
+} from '../shared/utils/sire'
 
 // ─── ARGUMENTOS ────────────────────────────────────────
 
@@ -67,7 +71,7 @@ if (!ruc || archivos.length === 0) {
  *
  * SUNAT no dice para qué se compró: solo quien lleva el negocio lo sabe. Esta
  * tabla evita que todo caiga en «Gasto administrativo» y deje el costo de
- * ventas en cero. Lo que no esté aquí usa `CLASIFICACION_POR_DEFECTO`.
+ * ventas en cero. Lo que no esté aquí usa `SIRE_CLASIFICACION_POR_DEFECTO`.
  */
 const CLASIFICACION_COMPRAS: Record<string, { destino: string; subcategoria: string }> = {
   '20610599991': { destino: 'COSTO_VENTAS', subcategoria: 'PRODUCTO' },   // FARMASI S.A.C.
@@ -78,7 +82,6 @@ const CLASIFICACION_COMPRAS: Record<string, { destino: string; subcategoria: str
   '20611842920': { destino: 'GASTO_ADMIN', subcategoria: 'EQUIPO_PRUEBAS' }, // KREAR3D.COM
 }
 
-const CLASIFICACION_POR_DEFECTO = { destino: 'GASTO_ADMIN', subcategoria: 'OTRO' }
 
 // ─── PARÁMETROS TRIBUTARIOS ────────────────────────────
 
@@ -92,352 +95,24 @@ const UIT_POR_ANIO: Record<number, number> = {
   2026: 5350,
 }
 
-// ─── CATÁLOGOS SUNAT ───────────────────────────────────
-
-/** Catálogo 01 de SUNAT → enum `TipoComprobante`. */
-const TIPO_COMPROBANTE: Record<string, string> = {
-  '01': 'FACTURA',
-  '02': 'RECIBO_HONORARIOS',
-  '03': 'BOLETA',
-  '07': 'NOTA_CREDITO',
-  '08': 'NOTA_DEBITO',
-  '12': 'TICKET',
-}
-
-/** Catálogo 06 de SUNAT → enum `TipoDocumento`. */
-const TIPO_DOCUMENTO: Record<string, string> = {
-  '1': 'DNI',
-  '4': 'CE',
-  '6': 'RUC',
-}
-
-// ─── UTILIDADES ────────────────────────────────────────
-
-/** Normaliza un encabezado para poder comparar «Razón Social» con «Razon Social». */
-function norm(valor: unknown): string {
-  return String(valor ?? '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/[^a-z0-9]/g, '')
-}
-
-function nreal(valor: unknown): number {
-  if (valor == null || valor === '') return 0
-  const n = Number(valor)
-  return Number.isFinite(n) ? n : 0
-}
-
-/** Serial de Excel (o Date) → fecha UTC a medianoche, como guarda la aplicación. */
-function aFecha(valor: unknown): Date | null {
-  if (valor instanceof Date) {
-    return new Date(Date.UTC(valor.getFullYear(), valor.getMonth(), valor.getDate()))
-  }
-  const serial = Number(valor)
-  if (!Number.isFinite(serial) || serial <= 0) return null
-  const d = XLSX.SSF.parse_date_code(serial)
-  if (!d) return null
-  return new Date(Date.UTC(d.y, d.m - 1, d.d))
-}
-
-/** El correlativo se guarda como lo imprime el comprobante: F001-00000003. */
-function correlativo(valor: unknown): string | null {
-  const texto = String(valor ?? '').trim()
-  if (!texto) return null
-  return /^\d+$/.test(texto) ? texto.padStart(8, '0') : texto
-}
-
-/** El export de SUNAT antepone «DE: » a algunos nombres. */
-function limpiarRazonSocial(valor: unknown): string {
-  return String(valor ?? '').trim().replace(/^DE:\s*/i, '').trim()
-}
-
-/** Tasas de ley a las que se pega el porcentaje deducido. */
-const TASAS_DE_LEY = [
-  { tasa: 18, regimen: 'GENERAL' },
-  { tasa: 10, regimen: 'LEY_31556' },
-]
-
-/**
- * Tasa de IGV deducida de los importes ya declarados.
- *
- * El cociente `igv / base` no basta: en una factura de S/ 0,50 el redondeo a
- * céntimos lo desvía hasta el 19,05%. Por eso se compara también en soles —si
- * aplicar la tasa de ley reproduce el IGV declarado con un céntimo de holgura,
- * la tasa es esa—, y el cociente queda como red de seguridad para importes
- * grandes con céntimos raros.
- */
-function deducirIgv(base: number, igv: number) {
-  if (!base || !igv) return { afectoIgv: false, igvPercent: 0, regimenIgv: 'EXONERADO' }
-
-  const pct = igv / base * 100
-  for (const { tasa, regimen } of TASAS_DE_LEY) {
-    const reproduce = Math.abs(round2(base * tasa / 100) - igv) <= 0.01
-    if (reproduce || Math.abs(pct - tasa) <= 0.5) {
-      return { afectoIgv: true, igvPercent: tasa, regimenIgv: regimen }
-    }
-  }
-  return { afectoIgv: true, igvPercent: round2(pct), regimenIgv: 'GENERAL' }
-}
-
 // ─── LECTURA DE UNA HOJA ───────────────────────────────
 
-interface Hoja {
-  nombre: string
-  columna: (nombre: string) => number
-  filas: any[][]
-  /**
-   * Desplazamiento de los datos respecto de la cabecera. La propuesta del SIRE
-   * a veces sale con los datos corridos una columna a la derecha, y leerla sin
-   * corregirlo mete la serie en «Tipo CP» y la fecha en «Des. Per.».
-   */
-  shift: number
+// Catálogos, desplazamiento de columnas y conversión de filas viven en
+// `shared/utils/sire.ts`, compartidos con el pegado desde la web.
+function leerHoja(ws: XLSX.WorkSheet, nombre: string): TablaSire | null {
+  const filas = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null, blankrows: false }) as unknown[][]
+  return tablaSire(nombre, filas)
 }
 
-function leerHoja(ws: XLSX.WorkSheet, nombre: string): Hoja | null {
-  const filas = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null, blankrows: false }) as any[][]
-  if (filas.length < 2) return null
+type Comprobante = ComprobanteSire
 
-  const cabecera = filas[0]!.map(norm)
-  const datos = filas.slice(1)
+const bitacora: BitacoraSire = { omitidos: [], avisos: [] }
+const { omitidos, avisos } = bitacora
 
-  const idxSerie = cabecera.indexOf('seriedelcdp')
-  if (idxSerie < 0) return null
-
-  // La serie es la firma más reconocible: 3 o 4 caracteres alfanuméricos que
-  // empiezan por letra (F001, E001, FC01, F243).
-  let shift = 0
-  let mejor = -1
-  for (const candidato of [0, 1, -1, 2]) {
-    const aciertos = datos.filter(f =>
-      /^[A-Z][A-Z0-9]{2,3}$/i.test(String(f[idxSerie + candidato] ?? '').trim())
-    ).length
-    if (aciertos > mejor) { mejor = aciertos; shift = candidato }
-  }
-  if (mejor <= 0) {
-    console.warn(`  ! ${nombre}: no se reconoció ninguna serie; se lee sin desplazamiento`)
-    shift = 0
-  }
-
-  return {
-    nombre,
-    filas: datos,
-    shift,
-    columna: (buscado: string) => {
-      const i = cabecera.indexOf(norm(buscado))
-      return i < 0 ? -1 : i + shift
-    },
-  }
-}
-
-// ─── CONVERSIÓN DE FILAS A COMPROBANTES ────────────────
-
-interface Comprobante {
-  origen: string
-  year: number
-  month: number
-  fecha: Date
-  tipoMovimiento: 'VENTA' | 'COMPRA'
-  tipoComprobante: string
-  serie: string | null
-  numero: string | null
-  tipoDocumento: string
-  rucDni: string | null
-  razonSocial: string | null
-  afectoIgv: boolean
-  igvPercent: number
-  regimenIgv: string
-  importeTotal: number
-  baseImponible: number
-  igv: number
-  destinoTributario: string
-  subcategoria: string
-  creditoFiscalIgv: boolean
-  detraccion: boolean
-  detraccionCodigo: string | null
-  detraccionPorcentaje: number
-  detraccionMonto: number
-  observacion: string
-}
-
-const omitidos: string[] = []
-const avisos: string[] = []
-
-/** El periodo declarado manda sobre la fecha de emisión cuando SUNAT lo informa. */
-function periodoDe(hoja: Hoja, fila: any[], fecha: Date): { year: number; month: number } {
-  const idx = hoja.columna('Periodo')
-  const texto = idx >= 0 ? String(fila[idx] ?? '').trim() : ''
-  const m = texto.match(/^(\d{4})-?(\d{2})$/)
-  if (m) return { year: Number(m[1]), month: Number(m[2]) }
-  return { year: fecha.getUTCFullYear(), month: fecha.getUTCMonth() + 1 }
-}
-
-function estaDeBaja(hoja: Hoja, fila: any[]): boolean {
-  for (const nombre of ['Desc. Comp', 'Est. Comp', 'Est. Comp.']) {
-    const idx = hoja.columna(nombre)
-    if (idx < 0) continue
-    const valor = String(fila[idx] ?? '').trim().toUpperCase()
-    if (valor === 'BAJA' || valor === '2') return true
-  }
-  return false
-}
-
-function convertirVenta(hoja: Hoja, fila: any[], nFila: number): Comprobante | null {
-  const col = hoja.columna.bind(hoja)
-  const fecha = aFecha(fila[col('Fecha de emisión')])
-  const serie = String(fila[col('Serie del CDP')] ?? '').trim() || null
-  const numero = correlativo(fila[col('Nro CP o Doc. Nro Inicial (Rango)')])
-  const etiqueta = `${hoja.nombre} fila ${nFila} (${serie ?? '?'}-${numero ?? '?'})`
-
-  if (!fecha) { omitidos.push(`${etiqueta}: sin fecha de emisión`); return null }
-  if (estaDeBaja(hoja, fila)) { omitidos.push(`${etiqueta}: comprobante dado de baja`); return null }
-
-  // Una nota de crédito trae sus importes en «BI Gravada» o en «Dscto BI»,
-  // según cómo la haya emitido el sistema de facturación. Se suman los dos.
-  const gravada = nreal(fila[col('BI Gravada')]) + nreal(fila[col('Dscto BI')])
-  const igv = nreal(fila[col('IGV / IPM')]) + nreal(fila[col('Dscto IGV / IPM')])
-  const noGravada = nreal(fila[col('Mto Exonerado')]) + nreal(fila[col('Mto Inafecto')])
-  const base = round2(gravada + noGravada)
-  const total = round2(base + igv)
-
-  if (total === 0) { omitidos.push(`${etiqueta}: importe 0`); return null }
-
-  const tipoCp = String(fila[col('Tipo CP/Doc.')] ?? '').trim().padStart(2, '0')
-  const tipoComprobante = TIPO_COMPROBANTE[tipoCp] ?? 'OTRO'
-  const { year, month } = periodoDe(hoja, fila, fecha)
-
-  const notas: string[] = []
-  const car = String(fila[col('CAR SUNAT')] ?? '').trim()
-  notas.push(`Importado del registro de ventas SUNAT${car ? ` · CAR ${car}` : ''}`)
-
-  // ICBPER y otros tributos van dentro del «Total CP» de SUNAT pero no se
-  // modelan aquí; se anota la diferencia para que el descuadre no sea mudo.
-  const totalSunat = round2(nreal(fila[col('Total CP')]))
-  const diferencia = round2(totalSunat - total)
-  if (totalSunat !== 0 && Math.abs(diferencia) >= 0.01) {
-    notas.push(`Total SUNAT S/ ${totalSunat.toFixed(2)} (incluye S/ ${diferencia.toFixed(2)} de ICBPER u otros tributos no registrados)`)
-    avisos.push(`${etiqueta}: total SUNAT S/ ${totalSunat.toFixed(2)} vs base+IGV S/ ${total.toFixed(2)} (dif. S/ ${diferencia.toFixed(2)})`)
-  }
-
-  // Lo único que el archivo dice sobre la detracción es el tipo de operación:
-  // avisa de que la hay, no de cuánto. La tasa entra como sugerencia.
-  const codigoDetraccion = detraccionPorTipoOperacion(fila[col('Tipo Operación')])
-  const tasaDetraccion = codigoDetraccion ? (tasaDetraccionSugerida(codigoDetraccion) ?? 0) : 0
-  const montoDetraccion = codigoDetraccion ? calcularDetraccion(total, tasaDetraccion).monto : 0
-  if (codigoDetraccion) {
-    notas.push(`Detracción sugerida ${tasaDetraccion}% (${nombreCodigoDetraccion(codigoDetraccion)}); confirmar contra la constancia de depósito`)
-    avisos.push(`${etiqueta}: sujeta a detracción según SUNAT; tasa ${tasaDetraccion}% asumida del catálogo`)
-  }
-
-  const igvInfo = deducirIgv(gravada, igv)
-
-  return {
-    origen: etiqueta,
-    year, month, fecha,
-    tipoMovimiento: 'VENTA',
-    tipoComprobante,
-    serie,
-    numero,
-    tipoDocumento: TIPO_DOCUMENTO[String(fila[col('Tipo Doc Identidad')] ?? '').trim()] ?? 'OTRO',
-    rucDni: String(fila[col('Nro Doc Identidad')] ?? '').trim() || null,
-    razonSocial: limpiarRazonSocial(fila[col('Apellidos Nombres/ Razón Social')]) || null,
-    ...igvInfo,
-    importeTotal: total,
-    baseImponible: base,
-    igv: round2(igv),
-    destinoTributario: 'VENTA',
-    subcategoria: 'OTRO',
-    creditoFiscalIgv: false,
-    detraccion: !!codigoDetraccion,
-    detraccionCodigo: codigoDetraccion,
-    detraccionPorcentaje: tasaDetraccion,
-    detraccionMonto: montoDetraccion,
-    observacion: notas.join('. '),
-  }
-}
-
-function convertirCompra(hoja: Hoja, fila: any[], nFila: number): Comprobante | null {
-  const col = hoja.columna.bind(hoja)
-  const fecha = aFecha(fila[col('Fecha de emisión')])
-  const serie = String(fila[col('Serie del CDP')] ?? '').trim() || null
-  const numero = correlativo(fila[col('Nro CP o Doc. Nro Inicial (Rango)')])
-  const etiqueta = `${hoja.nombre} fila ${nFila} (${serie ?? '?'}-${numero ?? '?'})`
-
-  if (!fecha) { omitidos.push(`${etiqueta}: sin fecha de emisión`); return null }
-  if (estaDeBaja(hoja, fila)) { omitidos.push(`${etiqueta}: comprobante dado de baja`); return null }
-
-  // DG = destinado a operaciones gravadas, DGNG = a gravadas y no gravadas,
-  // DNG = solo a no gravadas. Únicamente las dos primeras dan crédito fiscal.
-  const baseDg = nreal(fila[col('BI Gravado DG')])
-  const igvDg = nreal(fila[col('IGV/IPM DG')])
-  const baseDgng = nreal(fila[col('BI Gravado DGNG')])
-  const igvDgng = nreal(fila[col('IGV/IPM DGNG')])
-  const baseDng = nreal(fila[col('BI Gravado DNG')])
-  const igvDng = nreal(fila[col('IGV/IPM DNG')])
-  const adqNg = nreal(fila[col('Valor Adq. NG')])
-
-  const base = round2(baseDg + baseDgng + baseDng + adqNg)
-  const igv = round2(igvDg + igvDgng + igvDng)
-  const total = round2(base + igv)
-
-  if (total === 0) { omitidos.push(`${etiqueta}: importe 0`); return null }
-
-  const tipoCp = String(fila[col('Tipo CP/Doc')] ?? '').trim().padStart(2, '0')
-  const tipoComprobante = TIPO_COMPROBANTE[tipoCp] ?? 'OTRO'
-  const { year, month } = periodoDe(hoja, fila, fecha)
-
-  const rucDni = String(fila[col('Nro Doc Identidad')] ?? '').trim() || null
-  const clasificacion = (rucDni && CLASIFICACION_COMPRAS[rucDni]) || CLASIFICACION_POR_DEFECTO
-
-  const notas: string[] = []
-  const car = String(fila[col('CAR SUNAT')] ?? '').trim()
-  notas.push(`Importado del registro de compras SUNAT${car ? ` · CAR ${car}` : ''}`)
-
-  const totalSunat = round2(nreal(fila[col('Total CP')]))
-  const diferencia = round2(totalSunat - total)
-  if (totalSunat !== 0 && Math.abs(diferencia) >= 0.01) {
-    notas.push(`Total SUNAT S/ ${totalSunat.toFixed(2)} (incluye S/ ${diferencia.toFixed(2)} de ICBPER u otros tributos no registrados)`)
-    avisos.push(`${etiqueta}: total SUNAT S/ ${totalSunat.toFixed(2)} vs base+IGV S/ ${total.toFixed(2)} (dif. S/ ${diferencia.toFixed(2)})`)
-  }
-
-  // En el registro de compras la columna «Detracción» trae la constancia o una
-  // marca, nunca el porcentaje: se deja señalado y a completar a mano.
-  const marcaDetraccion = String(fila[col('Detracción')] ?? '').trim()
-  const detraccion = marcaDetraccion !== '' && marcaDetraccion !== '0'
-  if (detraccion) {
-    notas.push(`Detracción informada por SUNAT (${marcaDetraccion}); falta código, tasa y constancia`)
-    avisos.push(`${etiqueta}: compra con detracción "${marcaDetraccion}"; completar tasa y constancia a mano`)
-  }
-
-  const igvInfo = deducirIgv(baseDg + baseDgng, igv)
-  if (!CLASIFICACION_COMPRAS[rucDni ?? '']) {
-    avisos.push(`${etiqueta}: proveedor ${rucDni} sin clasificación; entra como ${CLASIFICACION_POR_DEFECTO.destino}`)
-  }
-
-  return {
-    origen: etiqueta,
-    year, month, fecha,
-    tipoMovimiento: 'COMPRA',
-    tipoComprobante,
-    serie,
-    numero,
-    tipoDocumento: TIPO_DOCUMENTO[String(fila[col('Tipo Doc Identidad')] ?? '').trim()] ?? 'OTRO',
-    rucDni,
-    razonSocial: limpiarRazonSocial(fila[col('Apellidos Nombres/ Razon Social')]) || null,
-    ...igvInfo,
-    importeTotal: total,
-    baseImponible: base,
-    igv,
-    destinoTributario: clasificacion.destino,
-    subcategoria: clasificacion.subcategoria,
-    // Lo destinado solo a operaciones no gravadas no da crédito fiscal.
-    creditoFiscalIgv: igvInfo.afectoIgv && igvDng === 0,
-    detraccion,
-    detraccionCodigo: null,
-    detraccionPorcentaje: 0,
-    detraccionMonto: 0,
-    observacion: notas.join('. '),
-  }
+function clasificar(ruc: string | null) {
+  const c = ruc ? CLASIFICACION_COMPRAS[ruc] : undefined
+  if (!c) avisos.push(`proveedor ${ruc} sin clasificación; entra como ${SIRE_CLASIFICACION_POR_DEFECTO.destino}`)
+  return c
 }
 
 // ─── LECTURA DE LOS ARCHIVOS ───────────────────────────
@@ -452,11 +127,13 @@ for (const archivo of archivos) {
     const hoja = leerHoja(wb.Sheets[nombreHoja]!, nombreHoja)
     if (!hoja) { console.log(`  - ${nombreHoja}: sin datos reconocibles, se omite`); continue }
 
-    const esVenta = norm(nombreHoja).includes('venta')
+    const esVenta = normSire(nombreHoja).includes('venta')
     const antes = comprobantes.length
 
     hoja.filas.forEach((fila, i) => {
-      const c = esVenta ? convertirVenta(hoja, fila, i + 2) : convertirCompra(hoja, fila, i + 2)
+      const c = esVenta
+        ? convertirVentaSire(hoja, fila, i + 2, bitacora)
+        : convertirCompraSire(hoja, fila, i + 2, bitacora, clasificar)
       if (c) comprobantes.push(c)
     })
 

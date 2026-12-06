@@ -1,0 +1,15 @@
+Inc.	Des. Per.	Fecha de emisión	Fecha Vcto/Pago	Tipo CP/Doc.	Serie del CDP	Nro CP o Doc. Nro Inicial (Rango)	Nro Final (Rango)	Tipo Doc Identidad	Nro Doc Identidad	Apellidos Nombres/ Razón Social	Valor Facturado Exportación	BI Gravada	Dscto BI	IGV / IPM	Dscto IGV / IPM	Mto Exonerado	Mto Inafecto	ISC	BI Grav IVAP	IVAP	ICBPER	Otros Tributos	Total CP	Moneda	Tipo Cambio	Comp.	Fecha Emisión Doc Modificado	Tipo CP Modificado	Serie CP Modificado	Nro CP Modificado	ID Proyecto Operadores Atribución	Tipo de Nota	Est. Comp	Desc. Comp	Valor FOB Embarcado	Valor OP Gratuitas	Tipo Operación	DAM / CP	CLU	CAR SUNAT
+			05/10/2026	05/10/2026	01	FF01	1		6	20607431419	MAGIC CRAFTS E.I.R.L.	0.00	0.00	0.00	0.00	0.00	0.00	0.00	0.00	0.00	0.00	0.00	0.00	0.00	PEN	0.000							
+2
+BAJA
+0.00
+0.00
+0101
+1076251607701FF010000000001
+			05/10/2026	05/10/2026	01	FF01	2		6	20607431419	MAGIC CRAFTS E.I.R.L.	0.00	63.56	0.00	11.44	0.00	0.00	0.00	0.00	0.00	0.00	0.00	0.00	75.00	PEN	1.000							
+1
+ACTIVO
+0.00
+0.00
+0101
+1076251607701FF010000000002

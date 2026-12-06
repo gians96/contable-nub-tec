@@ -7,6 +7,7 @@
       </header>
       <div class="flex flex-shrink-0 flex-wrap gap-2">
         <button type="button" class="btn-secondary text-sm" @click="exportar('xlsx')">Exportar Excel</button>
+        <button type="button" class="btn-secondary text-sm" @click="showSire = true">Pegar desde SUNAT</button>
         <button type="button" class="btn-primary text-sm shadow-md shadow-brand-600/20" @click="showForm = true; resetForm()">
           + Nuevo comprobante
         </button>
@@ -436,6 +437,8 @@
         </div>
       </template>
     </UiModal>
+
+    <ImportarSire v-model="showSire" @importado="refresh()" />
   </div>
 </template>
 
@@ -492,6 +495,7 @@ function resetFilters() {
 // ─── Formulario ─────────────────────────────────────────
 
 const showForm = ref(false)
+const showSire = ref(false)
 const editingId = ref<number | null>(null)
 const saving = ref(false)
 const formError = ref('')
