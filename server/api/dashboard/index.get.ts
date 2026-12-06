@@ -69,8 +69,9 @@ export default defineEventHandler(async (event) => {
   let ventasAnuales = 0
   let comprasAnuales = 0
   for (const v of allVouchers) {
-    if (v.tipoMovimiento === 'VENTA') ventasAnuales += Number(v.baseImponible)
-    else comprasAnuales += Number(v.baseImponible)
+    const base = Number(v.baseImponible) + Number(v.baseNoGravada ?? 0)
+    if (v.tipoMovimiento === 'VENTA') ventasAnuales += base
+    else comprasAnuales += base
   }
 
   return {

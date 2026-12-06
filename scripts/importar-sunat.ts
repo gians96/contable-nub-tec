@@ -262,7 +262,8 @@ for (const c of comprobantes) {
         importeTotal: c.importeTotal,
         baseImponible: c.baseImponible,
         igv: c.igv,
-        otrosCargos: c.otrosCargos,
+        baseNoGravada: c.baseNoGravada,
+      otrosCargos: c.otrosCargos,
         detraccion: c.detraccion,
         detraccionCodigo: c.detraccionCodigo,
         detraccionPorcentaje: c.detraccionPorcentaje,
@@ -314,6 +315,7 @@ for (const c of comprobantes) {
       importeTotal: c.importeTotal,
       baseImponible: c.baseImponible,
       igv: c.igv,
+      baseNoGravada: c.baseNoGravada,
       otrosCargos: c.otrosCargos,
       // Los importes son los que SUNAT ya tiene declarados: recalcularlos desde
       // el total movería céntimos.

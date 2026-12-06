@@ -207,6 +207,7 @@ export default defineEventHandler(async (event) => {
         importeTotal: c.importeTotal,
         baseImponible: c.baseImponible,
         igv: c.igv,
+        baseNoGravada: c.baseNoGravada,
         otrosCargos: c.otrosCargos,
         // La base y el IGV son los que SUNAT ya tiene: recalcularlos desde el
         // total movería céntimos.

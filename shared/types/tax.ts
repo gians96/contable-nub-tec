@@ -42,7 +42,10 @@ export interface ResumenMensual {
   igvComprasGravadas: number
   baseComprasLey31556: number
   igvComprasLey31556: number
+  /** Compras con IGV pero sin derecho a crédito fiscal (casilla 113). */
   comprasNoGravadas: number
+  /** Compras o parte de ellas sin IGV: exoneradas, inafectas (casilla 120). */
+  comprasInternasNoGravadas: number
   totalComprasMes: number
 
   // Detracciones (SPOT). No van a ninguna casilla del 0621: la operación se

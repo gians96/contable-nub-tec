@@ -313,8 +313,13 @@ model Voucher {
   importeTotal      Decimal           @db.Decimal(12, 2)
   baseImponible     Decimal           @db.Decimal(12, 2)
   igv               Decimal           @db.Decimal(12, 2)
+  /// Parte sin IGV (exonerada, inafecta o no gravada) de un comprobante que
+  /// también tiene parte gravada, como la boleta de supermercado con fruta. Va a
+  /// la casilla 120 (compras) o 105/109 (ventas), no a la 107/100.
+  baseNoGravada     Decimal           @default(0.00) @db.Decimal(12, 2)
   /// ICBPER, recargos y otros tributos o cargos que van en el total pero no en
-  /// la base ni en el IGV: importeTotal = baseImponible + igv + otrosCargos.
+  /// la base ni en el IGV.
+  /// importeTotal = baseImponible + igv + baseNoGravada + otrosCargos.
   otrosCargos       Decimal           @default(0.00) @db.Decimal(12, 2)
   modoManual        Boolean           @default(false)
   medioPago         MedioPago         @default(TRANSFERENCIA)

@@ -34,6 +34,7 @@ export default defineEventHandler(async (event) => {
       'Régimen IGV': v.regimenIgv,
       'Importe Total': Number(v.importeTotal),
       'Base Imponible': Number(v.baseImponible),
+      'No Gravado': Number(v.baseNoGravada),
       'Otros Cargos': Number(v.otrosCargos),
       'IGV': Number(v.igv),
       'Medio Pago': v.medioPago,

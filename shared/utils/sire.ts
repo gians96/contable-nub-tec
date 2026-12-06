@@ -223,6 +223,11 @@ export interface ComprobanteSire {
   importeTotal: number
   baseImponible: number
   igv: number
+  /**
+   * Parte sin IGV de un comprobante mixto. Si todo el comprobante es sin IGV,
+   * va en `baseImponible` con régimen exonerado y esto queda en 0.
+   */
+  baseNoGravada: number
   /** ISC, ICBPER y otros tributos o cargos: en el total, fuera de base e IGV. */
   otrosCargos: number
   destinoTributario: string
@@ -327,9 +332,13 @@ export function convertirVentaSire(
   const gravada = round2(v('BI Gravada') + v('Dscto BI'))
   const igv = round2(v('IGV / IPM') + v('Dscto IGV / IPM'))
   const noGravada = round2(v('Mto Exonerado') + v('Mto Inafecto') + v('Valor Facturado Exportación'))
-  const base = round2(gravada + noGravada)
+  // Un comprobante mixto (parte gravada y parte exonerada) separa las dos: la
+  // exonerada va a la casilla 105, no a la 100 con la gravada.
+  const mixto = gravada !== 0 && noGravada !== 0
+  const base = mixto ? gravada : round2(gravada + noGravada)
+  const baseNoGravada = mixto ? noGravada : 0
   const otrosCargos = round2(v('ISC') + v('ICBPER') + v('Otros Tributos'))
-  const total = round2(base + igv + otrosCargos)
+  const total = round2(base + igv + baseNoGravada + otrosCargos)
 
   if (total === 0) { bit.omitidos.push(`${etiqueta}: importe 0`); return null }
 
@@ -369,6 +378,7 @@ export function convertirVentaSire(
     importeTotal: total,
     baseImponible: base,
     igv,
+    baseNoGravada,
     otrosCargos,
     destinoTributario: 'VENTA',
     subcategoria: 'OTRO',
@@ -411,10 +421,15 @@ export function convertirCompraSire(
   const igvDng = v('IGV/IPM DNG')
   const adqNg = v('Valor Adq. NG')
 
-  const base = round2(baseDg + baseDgng + baseDng + adqNg)
+  // La boleta del supermercado trae productos con IGV y fruta exonerada: SUNAT
+  // manda la parte sin IGV («Valor Adq. NG») a la casilla 120, no a la 107.
+  const gravado = round2(baseDg + baseDgng + baseDng)
+  const mixto = gravado !== 0 && adqNg !== 0
+  const base = mixto ? gravado : round2(gravado + adqNg)
+  const baseNoGravada = mixto ? round2(adqNg) : 0
   const igv = round2(igvDg + igvDgng + igvDng)
   const otrosCargos = round2(v('ISC') + v('ICBPER') + v('Otros Trib/Cargos'))
-  const total = round2(base + igv + otrosCargos)
+  const total = round2(base + igv + baseNoGravada + otrosCargos)
 
   if (total === 0) { bit.omitidos.push(`${etiqueta}: importe 0`); return null }
 
@@ -456,6 +471,7 @@ export function convertirCompraSire(
     importeTotal: total,
     baseImponible: base,
     igv,
+    baseNoGravada,
     otrosCargos,
     destinoTributario: clasificacion.destino,
     subcategoria: clasificacion.subcategoria,

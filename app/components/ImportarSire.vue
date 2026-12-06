@@ -91,6 +91,9 @@
                 <td class="px-3 py-2 text-right tabular-nums">{{ formatMoney(f.igv) }}</td>
                 <td class="px-3 py-2 text-right tabular-nums">
                   {{ formatMoney(f.importeTotal) }}
+                  <span v-if="f.baseNoGravada" class="block text-content-muted" title="Parte sin IGV (exonerada o inafecta): casilla 120 en compras">
+                    incl. {{ formatMoney(f.baseNoGravada) }} sin IGV
+                  </span>
                   <span v-if="f.otrosCargos" class="block text-content-muted" title="ICBPER, recargos u otros tributos y cargos: en el total, sin IGV">
                     incl. {{ formatMoney(f.otrosCargos) }} otros cargos
                   </span>
@@ -165,6 +168,7 @@ interface FilaVista {
   razonSocial: string | null
   baseImponible: number
   igv: number
+  baseNoGravada: number
   otrosCargos: number
   importeTotal: number
   destinoTributario: string

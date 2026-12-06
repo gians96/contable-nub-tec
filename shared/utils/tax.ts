@@ -133,6 +133,7 @@ export function resumirMes(
   let baseComprasLey31556 = 0
   let igvComprasLey31556 = 0
   let comprasNoGravadas = 0
+  let comprasInternasNoGravadas = 0
 
   for (const v of vouchers) {
     const base = Number(v.baseImponible)
@@ -140,6 +141,9 @@ export function resumirMes(
     // ICBPER, recargos y otros cargos de una compra no van al 0621 pero sí son
     // gasto del negocio para renta.
     const otros = Number(v.otrosCargos ?? 0)
+    // Parte sin IGV de un comprobante mixto (la fruta de la boleta del
+    // supermercado): no es base gravada, pero sí ingreso o gasto para renta.
+    const noGravada = Number(v.baseNoGravada ?? 0)
     const total = Number(v.importeTotal)
     const grupo = grupoIgvDelVoucher(v)
     // La detracción no entra en ninguna casilla del 0621: se acumula aparte
@@ -148,9 +152,10 @@ export function resumirMes(
 
     if (v.tipoMovimiento === 'VENTA') {
       detraccionVentas += detraccion
-      baseVentas += base
+      baseVentas += base + noGravada
       igvVentas += igv
       totalVentas += total
+      baseVentasNoGravadas += noGravada
 
       if (!aplicaIgv || grupo === 'NO_GRAVADA') {
         baseVentasNoGravadas += base
@@ -167,6 +172,7 @@ export function resumirMes(
       totalComprasMes += total
 
       const conCredito = aplicaCreditoFiscal && v.creditoFiscalIgv && grupo !== 'NO_GRAVADA'
+      comprasInternasNoGravadas += noGravada
 
       if (conCredito) {
         baseComprasCreditoFiscal += base
@@ -179,22 +185,26 @@ export function resumirMes(
           baseComprasGravadas += base
           igvComprasGravadas += igv
         }
+      } else if (grupo === 'NO_GRAVADA') {
+        // El proveedor no cobró IGV: exonerada o inafecta, casilla 120.
+        comprasInternasNoGravadas += base
       } else {
+        // Con IGV pero sin crédito fiscal: casilla 113.
         comprasNoGravadas += base
       }
 
       switch (v.destinoTributario) {
         case 'COSTO_VENTAS':
-          costoVentas += base + otros
+          costoVentas += base + noGravada + otros
           break
         case 'GASTO_ADMIN':
-          gastoAdministracion += base + otros
+          gastoAdministracion += base + noGravada + otros
           break
         case 'GASTO_VENTA':
-          gastoVentas += base + otros
+          gastoVentas += base + noGravada + otros
           break
         case 'ACTIVO_FIJO':
-          activoFijo += base + otros
+          activoFijo += base + noGravada + otros
           break
         case 'NO_DEDUCIBLE':
           comprasNoDeducibles += total
@@ -232,6 +242,7 @@ export function resumirMes(
     baseComprasLey31556: round2(baseComprasLey31556),
     igvComprasLey31556: round2(igvComprasLey31556),
     comprasNoGravadas: round2(comprasNoGravadas),
+    comprasInternasNoGravadas: round2(comprasInternasNoGravadas),
     totalComprasMes: round2(totalComprasMes),
 
     detraccionVentas: round2(detraccionVentas),

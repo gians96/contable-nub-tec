@@ -326,7 +326,18 @@ export function generarGuia0621(
       valor: redondeoSunat(resumen.comprasNoGravadas),
       tab: 'IGV — Compras',
       editable: true,
-      nota: 'Compras sin derecho a crédito fiscal. Si son operaciones no gravadas del proveedor, van a la casilla 120.',
+      nota: 'Compras con IGV pero sin derecho a crédito fiscal.',
+    })
+  }
+
+  if (resumen.comprasInternasNoGravadas > 0) {
+    casillas.push({
+      casilla: '120',
+      label: 'Compras internas no gravadas',
+      valor: redondeoSunat(resumen.comprasInternasNoGravadas),
+      tab: 'IGV — Compras',
+      editable: true,
+      nota: 'Compras sin IGV: exoneradas o inafectas, incluida la parte sin IGV de boletas mixtas (fruta, verdura… en el supermercado). Solo informativa: no cambia el IGV a pagar.',
     })
   }
 

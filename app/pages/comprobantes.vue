@@ -268,6 +268,12 @@
                 :disabled="!form.modoManual" />
             </div>
             <div>
+              <label class="label-field">Parte no gravada (S/)</label>
+              <input v-model.number="form.baseNoGravada" type="number" step="0.01" class="input-field"
+                @input="recalcular" />
+              <p class="hint-field">Lo que no lleva IGV en una boleta mixta (fruta, verdura…). Va a la casilla 120.</p>
+            </div>
+            <div>
               <label class="label-field">Otros cargos (S/)</label>
               <input v-model.number="form.otrosCargos" type="number" step="0.01" class="input-field"
                 @input="recalcular" />
@@ -519,6 +525,7 @@ const form = reactive({
   regimenIgv: 'GENERAL' as string,
   importeTotal: 0,
   baseImponible: 0,
+  baseNoGravada: 0,
   otrosCargos: 0,
   igv: 0,
   modoManual: false,
@@ -550,7 +557,7 @@ function resetForm() {
     tipoComprobante: 'FACTURA',
     serie: '', numero: '', rucDni: '', razonSocial: '',
     afectoIgv: true, igvPercent: igvPorDefecto.value, regimenIgv: 'GENERAL',
-    importeTotal: 0, baseImponible: 0, igv: 0, otrosCargos: 0, modoManual: false,
+    importeTotal: 0, baseImponible: 0, igv: 0, baseNoGravada: 0, otrosCargos: 0, modoManual: false,
     medioPago: 'TRANSFERENCIA', estadoPago: 'PAGADO',
     destinoTributario: '', subcategoria: 'OTRO',
     deducibleIr: true, creditoFiscalIgv: true,
@@ -656,7 +663,7 @@ function presetDesdeVoucher(v: any): string {
 
 function recalcular() {
   if (!form.modoManual) {
-    const gravable = Math.round(((form.importeTotal || 0) - (form.otrosCargos || 0)) * 100) / 100
+    const gravable = Math.round(((form.importeTotal || 0) - (form.otrosCargos || 0) - (form.baseNoGravada || 0)) * 100) / 100
     const { baseImponible, igv } = calcularBaseEIGV(gravable, form.afectoIgv, form.igvPercent)
     form.baseImponible = baseImponible
     form.igv = igv
@@ -739,6 +746,7 @@ function editVoucher(v: any) {
     importeTotal: Number(v.importeTotal),
     baseImponible: Number(v.baseImponible),
     igv: Number(v.igv),
+    baseNoGravada: Number(v.baseNoGravada ?? 0),
     otrosCargos: Number(v.otrosCargos ?? 0),
     modoManual: v.modoManual,
     medioPago: v.medioPago,

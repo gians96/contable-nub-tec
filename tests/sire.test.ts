@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parsearSire, deducirIgvSire } from '../shared/utils/sire'
-import { round2 } from '../shared/utils/tax'
+import { round2, resumirMes } from '../shared/utils/tax'
 
 // Copiados tal cual de la tabla del portal SIRE (RVIE y RCE, octubre 2026).
 const fixture = (nombre: string) => readFileSync(join(import.meta.dir, 'fixtures', nombre), 'utf8')
@@ -123,5 +123,44 @@ describe('parsearSire: compra con «Otros Trib/Cargos»', () => {
     expect(suma(r.comprobantes.map(c => c.importeTotal))).toBe(102.68)
     // Ya no queda ningún descuadre que avisar.
     expect(r.avisos.filter(a => a.includes('total SUNAT'))).toHaveLength(0)
+  })
+})
+
+describe('compra mixta de supermercado (parte con IGV y parte exonerada)', () => {
+  // Tottus FB55-26977, octubre 2026: S/ 40.50 gravados + 7.29 de IGV + 6.54 sin IGV (fruta, verdura…).
+  const texto = compras.replace(
+    /11\.78\t2\.12(\t0\.00){8}\t13\.90/,
+    '40.50\t7.29\t0.00\t0.00\t0.00\t0.00\t6.54\t0.00\t0.00\t0.00\t54.33',
+  )
+  const r = parsearSire(texto)
+  const tottus = r.comprobantes[0]!
+
+  test('separa la parte sin IGV de la base gravada', () => {
+    expect(tottus).toMatchObject({
+      baseImponible: 40.5, igv: 7.29, baseNoGravada: 6.54, otrosCargos: 0, importeTotal: 54.33,
+      regimenIgv: 'GENERAL', igvPercent: 18, creditoFiscalIgv: true,
+    })
+    expect(r.avisos.filter(a => a.includes('total SUNAT'))).toHaveLength(0)
+  })
+
+  test('en el resumen va a la casilla 120 y sigue siendo gasto', () => {
+    const vouchers = r.comprobantes.map(c => ({ ...c, deducibleIr: true }))
+    const resumen = resumirMes(vouchers, 2026, 10)
+    // 107 = gravadas de las seis compras, sin la parte exonerada de Tottus.
+    expect(resumen.baseComprasGravadas).toBe(round2(314.81 - 11.78 + 40.5))
+    expect(resumen.igvComprasGravadas).toBe(round2(56.67 - 2.12 + 7.29))
+    expect(resumen.comprasInternasNoGravadas).toBe(6.54)
+    expect(resumen.comprasNoGravadas).toBe(0)
+    // Para renta la compra entera es gasto.
+    expect(resumen.gastoAdministracion).toBe(round2(314.81 - 11.78 + 40.5 + 6.54))
+  })
+
+  test('una compra entera sin IGV va a la 120, no a la 113', () => {
+    const resumen = resumirMes([{
+      tipoMovimiento: 'COMPRA', baseImponible: 30, igv: 0, importeTotal: 30, afectoIgv: false,
+      regimenIgv: 'EXONERADO', creditoFiscalIgv: false, destinoTributario: 'GASTO_ADMIN',
+    }], 2026, 10)
+    expect(resumen.comprasInternasNoGravadas).toBe(30)
+    expect(resumen.comprasNoGravadas).toBe(0)
   })
 })

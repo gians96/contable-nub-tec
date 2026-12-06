@@ -39,9 +39,9 @@ export async function resolverCoeficiente(
 
   const ingresos = await ctx.db.voucher.aggregate({
     where: { year: prevYear, tipoMovimiento: 'VENTA' },
-    _sum: { baseImponible: true },
+    _sum: { baseImponible: true, baseNoGravada: true },
   })
-  const ingresosNetos = Number(ingresos._sum.baseImponible ?? 0)
+  const ingresosNetos = Number(ingresos._sum.baseImponible ?? 0) + Number(ingresos._sum.baseNoGravada ?? 0)
 
   if (ingresosNetos <= 0) {
     return {
